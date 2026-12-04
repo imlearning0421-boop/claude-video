@@ -291,38 +291,55 @@
     return { script: s, text: scriptToText(s), sources: material.sources, engine: "claude" };
   }
 
-  function normalizeBoard(board) {
-    const scenesIn = board && Array.isArray(board.scenes) ? board.scenes : [];
+  const cells = (line, n) => { const p = String(line).split("|").map((x) => x.trim()); while (p.length < n) p.push(""); return p.slice(0, n); };
+
+  /* Port of prep.normalize_chalk: clamp a chalkboard storyboard to what chalk.js can draw. */
+  function normalizeChalk(raw) {
+    const scenesIn = raw && Array.isArray(raw.scenes) ? raw.scenes : [];
+    const LIMIT = { points: 6, recap: 6, flow: 5, compare: 5, formula: 4, definition: 3, fact: 2 };
     const scenes = [];
-    for (const sc of scenesIn.slice(0, 12)) {
+    for (const sc of scenesIn.slice(0, 16)) {
       if (!sc || typeof sc !== "object") continue;
-      let kind = P.SCENE_TYPES.includes(sc.type) ? sc.type : "bullets";
-      let items = (Array.isArray(sc.items) ? sc.items : []).filter((it) => it && clip(it.text, 60))
-        .map((it) => ({ emoji: clip(it.emoji, 8), text: clip(it.text, 60) }));
-      items = items.slice(0, kind === "comparison" ? 2 : 4);
-      if ((kind === "bullets" || kind === "steps") && !items.length) kind = "quote";
-      if (kind === "comparison" && items.length < 2) kind = items.length ? "bullets" : "quote";
-      if (kind === "stat" && !clip(sc.value, 20)) kind = "quote";
-      const dur = Number(sc.duration) || 6;
-      scenes.push({ type: kind, heading: clip(sc.heading, 140), subheading: clip(sc.subheading, 120), emoji: clip(sc.emoji, 8),
-        items, value: clip(sc.value, 20), narration: clip(sc.narration, 260), duration: Math.round(Math.min(10, Math.max(3.5, dur)) * 100) / 100 });
+      let kind = P.CHALK_TYPES.includes(sc.type) ? sc.type : "points";
+      let text = clip(sc.text, 240);
+      const value = clip(sc.value, 16);
+      let items = (Array.isArray(sc.items) ? sc.items : []).filter((i) => typeof i === "string" && clip(i, 120))
+        .map((i) => clip(i, 120)).slice(0, LIMIT[kind] || 0);
+      if (kind === "compare") {
+        if (!text.includes("|") || !items.length) kind = items.length ? "points" : "definition";
+        else { text = cells(text, 2).join(" | "); items = items.map((i) => cells(i, 3).join(" | ")); }
+      }
+      if (kind === "flow" && items.length < 2) kind = items.length ? "points" : "definition";
+      if (kind === "fact" && !value) kind = text ? "definition" : "points";
+      if ((kind === "definition" || kind === "formula") && !text) kind = "points";
+      if ((kind === "points" || kind === "recap") && !items.length) {
+        if (!text) continue;
+        kind = "definition";
+      }
+      const narration = clip(sc.narration, 400);
+      const spoken = narration.split(/\s+/).filter(Boolean).length / 2.3 + 2;
+      const written = (String(sc.heading || "").length + text.length + value.length
+        + items.reduce((a, i) => a + i.length, 0)) / 30 + 2;
+      const duration = Math.min(30, Math.max(6, Number(sc.duration) || 10, spoken, written));
+      scenes.push({ type: kind, heading: clip(sc.heading, 80), text, value, items, narration,
+        duration: Math.round(duration * 10) / 10 });
     }
     if (!scenes.length) throw new Error("Claude returned an empty storyboard. Try again.");
-    return { title: clip(board.title || scenes[0].heading, 100), palette: P.PALETTES.includes(board.palette) ? board.palette : "sunset", scenes };
+    return { theme: "chalkboard", title: clip(raw.title || scenes[0].heading, 100), palette: "mono", scenes };
   }
 
   async function video(req) {
     const text = String(req.script || "").trim();
     if (text.length < 40) throw new Error("Generate or paste a script first.");
-    const seconds = Math.min(180, Math.max(20, Number(req.seconds) || 90));
-    const prompt = P.STORYBOARD_SYSTEM + "\n\nMake an explainer video from this information.\n\n<information>\n"
-      + text.slice(0, 60000) + `\n</information>\n\nWrite all on-screen text and narration in ${P.HINGLISH}. `
+    const seconds = Math.min(300, Math.max(20, Number(req.seconds) || 90));
+    const prompt = P.CHALK_SYSTEM + "\n\n<lesson_script>\n" + text.slice(0, 60000)
+      + "\n</lesson_script>\n\nTurn this lesson into chalkboard scenes. "
       + `Aim for a total length of about ${seconds} seconds.`;
-    const board = normalizeBoard(await askJSON(prompt, P.STORYBOARD_SCHEMA, "default"));
+    const board = normalizeChalk(await askJSON(prompt, P.CHALK_SCHEMA, "default"));
     // The live Claude voice needs time to finish each line before the next scene starts.
     for (const s of board.scenes) {
       const words = s.narration.split(/\s+/).filter(Boolean).length;
-      s.duration = Math.round(Math.max(s.duration, words / 2.4 + 1.4) * 10) / 10;
+      s.duration = Math.round(Math.min(30, Math.max(s.duration, words / 2.2 + 1.5)) * 10) / 10;
     }
     return { storyboard: board };
   }
@@ -375,7 +392,7 @@
       return { pdf: !!window.pdfjsLib, online: true, signedIn: !!(c.db && c.uid) };
     },
     list, add, remove, script, video, mcq, save,
-    _test: { chunkPages, rankChunks, normalizeMcqs, normalizeBoard, normalizeScript, scriptToText },
+    _test: { chunkPages, rankChunks, normalizeMcqs, normalizeChalk, normalizeScript, scriptToText },
   };
 
   window.explainerHost = {

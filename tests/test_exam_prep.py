@@ -113,6 +113,34 @@ def test_normalize_mcqs_drops_broken_questions():
         prep.normalize_mcqs({"questions": []})
 
 
+def test_normalize_chalk_repairs_scenes():
+    board = prep.normalize_chalk({"title": "Repo", "scenes": [
+        {"type": "compare", "heading": "Repo vs SDF", "text": "Repo | SDF", "items": ["Collateral | Yes | No | extra"],
+         "narration": "word " * 60, "duration": 3},
+        {"type": "compare", "heading": "Broken", "text": "no pipe", "items": ["a", "b"]},
+        {"type": "fact", "heading": "No value", "text": "Six members decide."},
+        {"type": "flow", "heading": "One step", "items": ["only"]},
+        {"type": "points", "heading": "Empty"},
+        {"type": "weird", "heading": "Unknown", "items": ["x"], "duration": 99},
+    ]})
+    assert board["theme"] == "chalkboard"
+    kinds = [s["type"] for s in board["scenes"]]
+    assert kinds == ["compare", "points", "definition", "points", "points"]
+    first = board["scenes"][0]
+    assert first["items"] == ["Collateral | Yes | No"]
+    assert first["duration"] >= 60 / 2.3          # long narration gets time to be spoken
+    assert all(6 <= s["duration"] <= 30 for s in board["scenes"])
+    with pytest.raises(storyboard.StoryboardError):
+        prep.normalize_chalk({"scenes": []})
+
+
+def test_offline_chalk_uses_script_sections():
+    text = prep.script_to_text(prep.offline_script("Standing Deposit Facility", "SDF absorbs liquidity. No collateral."))
+    board = prep.offline_chalk(text)
+    assert board["theme"] == "chalkboard"
+    assert board["scenes"][0]["type"] == "title" and board["scenes"][-1]["type"] == "recap"
+
+
 def test_script_text_has_all_parts():
     script = prep.normalize_script({"title": "LAF", "sections": [{"heading": "Hook", "narration": "Aaj hum LAF samjhenge."}],
                                     "key_facts": ["Repo is the LAF ceiling"], "exam_tips": ["Statement traps"]})
@@ -200,7 +228,7 @@ def test_server_upload_script_video_flow(running_server):
     assert 2 in script["sources"][0]["pages"]
 
     video = _req(running_server + "/api/video", {"script": script["text"], "seconds": 60})
-    assert video["storyboard"]["scenes"]
+    assert video["storyboard"]["theme"] == "chalkboard" and video["storyboard"]["scenes"]
 
     with pytest.raises(urllib.error.HTTPError) as err:
         _req(running_server + "/api/mcq", {"topic": "repo"})
@@ -222,11 +250,12 @@ def test_online_build_uses_python_prompts(tmp_path, monkeypatch):
     monkeypatch.setattr(build, "DIST", tmp_path / "dist")
     out = build.build()
     names = {p.name for p in out.iterdir()}
-    assert names == {"index.html", "prompts.js", "backend.js", "prep.js", "prep.css", "app.js", "style.css"}
+    assert names == {"index.html", "prompts.js", "backend.js", "prep.js", "prep.css", "app.js", "style.css", "chalk.js"}
     prompts = (out / "prompts.js").read_text(encoding="utf-8")
     payload = json.loads(prompts.split("window.PREP_PROMPTS = ", 1)[1].rstrip().rstrip(";"))
     assert payload["MCQ_SYSTEM"] == prep.MCQ_SYSTEM
     assert payload["SCRIPT_SCHEMA"] == prep.SCRIPT_SCHEMA
+    assert payload["CHALK_SCHEMA"] == prep.CHALK_SCHEMA
     assert "<" not in prompts.split("=", 1)[1]  # safe to inline
     html = (out / "index.html").read_text(encoding="utf-8")
     assert 'src="backend.js"' in html and "/explainer/" not in html and "voice-row" not in html

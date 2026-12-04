@@ -6,7 +6,7 @@
   <title>RBI Grade A Prep Studio</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;800&family=Noto+Sans+Devanagari:wght@400;600;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;800&family=Kalam:wght@400;700&family=Noto+Sans+Devanagari:wght@400;600;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/explainer/style.css">
   <link rel="stylesheet" href="prep.css">
 </head>
@@ -50,6 +50,7 @@
             <option value="90" selected>~1.5 min</option>
             <option value="120">~2 min</option>
             <option value="180">~3 min</option>
+            <option value="300">~5 min</option>
           </select>
         </label>
       </div>
@@ -94,7 +95,7 @@
         <span id="time" class="time">0:00 / 0:00</span>
       </div>
       <div class="controls toggles">
-        <label><input type="checkbox" id="music" checked> Background music</label>
+        <label><input type="checkbox" id="music"> Background music</label>
         <label><input type="checkbox" id="voice" checked> Voice-over</label>
         <label><input type="checkbox" id="subs" checked> Subtitles</label>
       </div>
@@ -149,6 +150,7 @@
     </section>
   </main>
 
+  <script src="/explainer/chalk.js"></script>
   <script src="/explainer/app.js"></script>
   <script src="prep.js"></script>
 </body>

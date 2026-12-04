@@ -6,8 +6,10 @@ A local study app for **RBI Grade A 2026** preparation. It has three sections:
    chapters, Finance & Management books). The app reads the text and keeps a searchable library.
 2. **🎬 Explainer video**: type a topic. Claude writes a **Hinglish explainer script** based
    on the matching pages of your PDFs, with sections, key facts and exam tips. You can edit
-   the script, then turn it into an animated **motion-graphics video** with Hinglish subtitles,
-   a **recorded voice-over** and music, and download it as WebM or MP4.
+   the script, then turn it into a **chalkboard classroom video**: definitions, flow charts,
+   comparison tables, key numbers and formulas are written onto a green board in chalk, paced
+   to the narration, with Hinglish subtitles, a **recorded voice-over** and optional music. Download
+   it as WebM or MP4.
 3. **📝 MCQ practice**: get practice questions at **SBI PO Mains level** on a topic or on
    your whole library. Each question has 5 options, and the set mixes statement-based,
    match-the-following, assertion–reason, application and odd-one-out questions. There is an
@@ -81,7 +83,7 @@ example with `ocrmypdf in.pdf out.pdf`.
 | Piece | What it does |
 |-------|--------------|
 | `library.py` | PDF → text (pypdf, or `pdftotext` as a fallback), split into ~1,500-character chunks with page numbers, stored as JSON. A small BM25 search picks the passages that match a topic. |
-| `prep.py` | Claude prompts and JSON schemas for the Hinglish script and the MCQs (`claude-opus-5-5`, structured output). The video storyboard reuses `apps/explainer/storyboard.py`. |
+| `prep.py` | Claude prompts and JSON schemas for the Hinglish script and the MCQs (`claude-opus-5-5`, structured output). The chalkboard storyboard (scene types: title, definition, points, flow, compare, fact, formula, recap) is drawn by `apps/explainer/static/chalk.js` on top of the shared renderer `app.js`. |
 | `../explainer/tts.py` | Voice-over: ElevenLabs (`eleven_multilingual_v2`) or edge-tts, with a disk cache. |
 | `server.py` | Standard-library HTTP server. It also serves Explainer Studio's renderer (`/explainer/app.js`). |
 | `static/` | The three-tab page (`prep.js`, `prep.css`). |

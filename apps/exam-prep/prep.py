@@ -134,6 +134,158 @@ def offline_script(topic: str, material: str) -> dict:
             "exam_tips": ["Offline mode: add an Anthropic API key for a real Hinglish script."]}
 
 
+# ----------------------------------------------------------------------------- chalkboard video
+
+CHALK_TYPES = ("title", "definition", "points", "flow", "compare", "fact", "formula", "recap")
+
+CHALK_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"},
+        "scenes": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "type": {"type": "string", "enum": list(CHALK_TYPES)},
+                    "heading": {"type": "string"},
+                    "text": {"type": "string"},
+                    "value": {"type": "string"},
+                    "items": {"type": "array", "items": {"type": "string"}},
+                    "narration": {"type": "string"},
+                    "duration": {"type": "number"},
+                },
+                "required": ["type", "heading", "text", "value", "items", "narration", "duration"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["title", "scenes"],
+    "additionalProperties": False,
+}
+
+CHALK_SYSTEM = f"""You are an experienced teacher at a top Indian banking-exam coaching institute, \
+recording a chalkboard lecture video. You turn a lesson script into board scenes: what you write \
+on the green board, and what you say while writing it.
+
+{EXAM_CONTEXT}
+
+Board scene types and the fields each one uses (fields a type doesn't use are "" or []):
+- title: heading = the topic (max 6 words); text = one-line subtitle saying why it matters for the exam. \
+Always the first scene.
+- definition: heading = the term; text = a precise, exam-ready definition (max 35 words); \
+items = 1-3 keywords from that text to underline.
+- points: heading; items = 3-6 points, each a complete note of max 14 words (facts, features, \
+functions, conditions).
+- flow: heading; items = 3-5 short steps of a mechanism or cause-and-effect chain, max 6 words \
+each (e.g. "Repo rate up", "Bank loans costlier", "Demand falls", "Inflation eases"); text = a \
+one-line takeaway.
+- compare: heading; text = "Left | Right" (the two things compared); items = 3-5 rows written \
+"Aspect | left value | right value", each cell max 8 words. Use it for pairs exams confuse.
+- fact: heading; value = one striking number, year, section or name, max 12 characters \
+("4%", "1935", "Sec 7", "6 members"); text = what it means (max 25 words); items = 0-2 related notes.
+- formula: heading; text = the formula or identity on one line; items = 2-4 lines "term: meaning".
+- recap: heading (e.g. "Quick Revision"); items = 3-6 one-line revision points; text = one \
+exam tip (a common trap or how it is asked). Always the last scene.
+
+Rules:
+- 6 to 10 scenes (up to 15 for a lesson of 3 minutes or more). Use the scene type that teaches each idea best, and use definition, flow, \
+compare, fact and formula wherever they fit, not only points.
+- Board text is crisp exam-notes English (Hindi words in Roman script are fine). Never use emoji.
+- narration: what you say while writing, in natural Hinglish (Hindi in Roman script with English \
+technical terms), 2-4 sentences, max 55 words, explaining the board rather than reading it out.
+- duration: seconds on screen, 8 to 20: enough to write the board and speak the narration \
+(about 2.3 spoken words per second, plus 2 seconds).
+- Cover everything important in the script; keep every number exactly as the script gives it.
+
+{{GROUNDING}}""".replace("{{GROUNDING}}", GROUNDING)
+
+
+def chalk_prompt(script_text: str, seconds: int) -> str:
+    return (f"<lesson_script>\n{script_text}\n</lesson_script>\n\nTurn this lesson into chalkboard scenes. "
+            f"Aim for a total length of about {seconds} seconds.")
+
+
+def _cells(line: str, n: int) -> list[str]:
+    parts = [p.strip() for p in str(line).split("|")]
+    return (parts + [""] * n)[:n]
+
+
+def normalize_chalk(raw: dict) -> dict:
+    """Clamp a chalkboard storyboard to what chalk.js can draw. Raises on an empty one."""
+    clip = storyboard._clip
+    scenes_in = raw.get("scenes") if isinstance(raw, dict) else None
+    if not isinstance(scenes_in, list) or not scenes_in:
+        raise storyboard.StoryboardError("Claude returned an empty storyboard. Try again.")
+    scenes = []
+    for sc in scenes_in[:16]:
+        if not isinstance(sc, dict):
+            continue
+        kind = sc.get("type") if sc.get("type") in CHALK_TYPES else "points"
+        text = clip(sc.get("text"), 240)
+        value = clip(sc.get("value"), 16)
+        items = [clip(i, 120) for i in (sc.get("items") or []) if isinstance(i, str) and clip(i, 120)]
+        limit = {"points": 6, "recap": 6, "flow": 5, "compare": 5, "formula": 4, "definition": 3, "fact": 2}.get(kind, 0)
+        items = items[:limit]
+        if kind == "compare":
+            if "|" not in text or not items:
+                kind = "points" if items else "definition"
+            else:
+                text = " | ".join(_cells(text, 2))
+                items = [" | ".join(_cells(i, 3)) for i in items]
+        if kind == "flow" and len(items) < 2:
+            kind = "points" if items else "definition"
+        if kind == "fact" and not value:
+            kind = "definition" if text else "points"
+        if kind in ("definition", "formula") and not text:
+            kind = "points"
+        if kind in ("points", "recap") and not items:
+            if not text:
+                continue
+            kind, items = "definition", []
+        narration = clip(sc.get("narration"), 400)
+        try:
+            duration = float(sc.get("duration") or 10)
+        except (TypeError, ValueError):
+            duration = 10.0
+        spoken = len(narration.split()) / 2.3 + 2
+        written = (len(sc.get("heading") or "") + len(text) + len(value) + sum(map(len, items))) / 30 + 2
+        duration = min(30.0, max(6.0, duration, spoken, written))
+        scenes.append({
+            "type": kind, "heading": clip(sc.get("heading"), 80), "text": text, "value": value,
+            "items": items, "narration": narration, "duration": round(duration, 1),
+        })
+    if not scenes:
+        raise storyboard.StoryboardError("Claude returned an empty storyboard. Try again.")
+    return {"theme": "chalkboard", "title": clip(raw.get("title") or scenes[0]["heading"], 100),
+            "palette": "mono", "scenes": scenes}
+
+
+def offline_chalk(script_text: str) -> dict:
+    """A chalkboard storyboard laid out from the script itself (no Claude, no new facts)."""
+    title, blocks, current = "", [], None
+    for line in script_text.splitlines():
+        line = line.strip()
+        if line.startswith("# "):
+            title = line[2:].strip()
+        elif line.startswith("## "):
+            current = {"heading": re.sub(r"^\d+\.\s*", "", line[3:].strip()), "lines": []}
+            blocks.append(current)
+        elif line and current is not None:
+            current["lines"].append(line[2:] if line.startswith("- ") else line)
+    scenes = [{"type": "title", "heading": title or "Lesson", "text": "RBI Grade A · quick lesson", "value": "",
+               "items": [], "narration": f"Aaj hum samjhenge {title or 'yeh topic'}.", "duration": 6}]
+    for b in blocks:
+        if not b["lines"]:
+            continue
+        is_list = b["heading"].lower() in ("key facts", "exam tips")
+        sentences = b["lines"] if is_list else [x for x in re.split(r"(?<=[.!?।])\s+", " ".join(b["lines"])) if x]
+        kind = "recap" if b["heading"].lower() == "exam tips" else "points"
+        scenes.append({"type": kind, "heading": b["heading"], "text": "", "value": "", "items": sentences[:6],
+                       "narration": " ".join(sentences)[:400], "duration": 10})
+    return normalize_chalk({"title": title, "scenes": scenes})
+
+
 # ----------------------------------------------------------------------------- MCQs
 
 MCQ_SCHEMA = {
@@ -282,21 +434,18 @@ def make_script(topic: str, material: str, seconds: int, use_claude: bool, clien
 
 
 def make_video(script_text: str, seconds: int, use_claude: bool, client=None) -> dict:
-    """Storyboard for the Explainer Studio renderer, built from a (possibly edited) script."""
+    """Chalkboard storyboard for the renderer (app.js + chalk.js), from a (possibly edited) script."""
     text = (script_text or "").strip()
     if len(text) < 40:
         raise storyboard.StoryboardError("Generate or paste a script first.")
-    seconds = int(min(180, max(20, int(seconds or 90))))
+    seconds = int(min(300, max(20, int(seconds or 90))))
     source = {"kind": "text", "label": text.split("\n", 1)[0].lstrip("# ")[:80],
               "content": text[:storyboard.MAX_SOURCE_CHARS]}
     if use_claude:
-        board = storyboard.generate_with_claude(source, "hinglish", seconds, client=client)
+        board = normalize_chalk(ask_claude(CHALK_SYSTEM, chalk_prompt(source["content"], seconds), CHALK_SCHEMA,
+                                           client=client))
     else:
-        # Offline drafts use the spoken lines only: drop "# heading" lines and list dashes.
-        lines = [re.sub(r"^-\s+", "", ln).strip() for ln in text.splitlines() if not ln.lstrip().startswith("#")]
-        plain = " ".join(ln if ln.endswith((".", "!", "?", "।")) else ln + "." for ln in lines if ln)
-        source = {**source, "label": source["label"], "content": plain[:storyboard.MAX_SOURCE_CHARS]}
-        board = storyboard.generate_offline(source, "hinglish", seconds)
+        board = offline_chalk(text)
     return {"storyboard": board}
 
 

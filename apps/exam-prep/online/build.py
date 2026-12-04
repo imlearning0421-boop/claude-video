@@ -45,6 +45,9 @@ def prompts_js() -> str:
         "SCENE_TYPES": list(storyboard.SCENE_TYPES),
         "PALETTES": list(storyboard.PALETTES),
         "STOP_WORDS": sorted(library._STOP),
+        "CHALK_SYSTEM": prep.CHALK_SYSTEM,
+        "CHALK_SCHEMA": prep.CHALK_SCHEMA,
+        "CHALK_TYPES": list(prep.CHALK_TYPES),
         "CHUNK_CHARS": library.CHUNK_CHARS,
     }
     body = json.dumps(data, ensure_ascii=False, indent=1).replace("<", "\\u003c")
@@ -62,6 +65,7 @@ def index_html() -> str:
          '  <script src="prompts.js"></script>\n'
          '  <script src="backend.js"></script>\n'
          '  <script src="app.js"></script>'),
+        ('<script src="/explainer/chalk.js"></script>', '<script src="chalk.js"></script>'),
         # Online, the Claude voice plays live in the page; it can't be mixed into the recording.
         ('The download has the animation, Hinglish subtitles, music and the recorded voice-over.',
          'The download has the animation, Hinglish subtitles and music. The voice-over plays live '
@@ -94,6 +98,7 @@ def build() -> Path:
     shutil.copy(APP / "static" / "prep.js", DIST / "prep.js")
     shutil.copy(APP / "static" / "prep.css", DIST / "prep.css")
     shutil.copy(EXPLAINER / "static" / "app.js", DIST / "app.js")
+    shutil.copy(EXPLAINER / "static" / "chalk.js", DIST / "chalk.js")
     shutil.copy(EXPLAINER / "static" / "style.css", DIST / "style.css")
     return DIST
 

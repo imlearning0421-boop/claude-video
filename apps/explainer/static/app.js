@@ -444,6 +444,8 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     if (!board) { ctx.clearRect(0, 0, W, H); return; }
+    const theme = board.theme && (window.explainerThemes || {})[board.theme];
+    if (theme) { renderThemed(theme, time); return; }
     const p = PALETTES[board.palette] || PALETTES.sunset;
     background(p, time);
     const i = sceneAt(time);
@@ -474,6 +476,24 @@
     // progress bar
     ctx.fillStyle = "rgba(255,255,255,0.18)"; ctx.fillRect(0, H - 6, W, 6);
     ctx.fillStyle = p.a[1]; ctx.fillRect(0, H - 6, W * (time / total), 6);
+  }
+
+  /* A storyboard with a theme (chalk.js) draws its own board and scenes; subtitles,
+     timing and the progress bar stay here. */
+  function renderThemed(theme, time) {
+    theme.background(ctx, time, W, H);
+    const i = sceneAt(time);
+    const s = board.scenes[i];
+    const lt = time - starts[i];
+    const box = subtitleLayout(s);
+    safeBottom = box ? box.y - 16 : H - 60;
+    ctx.save();
+    theme.scene(ctx, s, lt, s.duration, { W, H, safeBottom, index: i, last: i === board.scenes.length - 1 });
+    ctx.restore();
+    ctx.globalAlpha = 1;
+    subtitles(s, lt, s.duration);
+    ctx.fillStyle = "rgba(0,0,0,0.35)"; ctx.fillRect(0, H - 5, W, 5);
+    ctx.fillStyle = theme.progressColor || "#ffffff"; ctx.fillRect(0, H - 5, W * (time / total), 5);
   }
 
   function drawWipe(x, p) {
@@ -784,24 +804,33 @@
   function renderEditor() {
     $("storyWrap").classList.remove("hidden");
     $("palette").value = board.palette;
+    const styleRow = $("palette").closest("label");
+    if (styleRow) styleRow.style.display = board.theme ? "none" : "";
     const ol = $("scenes");
     ol.innerHTML = "";
+    const theme = board.theme && (window.explainerThemes || {})[board.theme];
+    const LABELS = { heading: "On-screen heading", value: "Big number or term", text: "Board text", subheading: "Sub-text", items: "Items, one per line" };
     board.scenes.forEach((s, i) => {
       const li = document.createElement("li");
       li.className = "scene";
-      const itemsText = s.items.map((it) => `${it.emoji} ${it.text}`.trim()).join("\n");
+      const plainItems = theme || (s.items.length && typeof s.items[0] === "string");
+      const itemsText = s.items.map((it) => (typeof it === "string" ? it : `${it.emoji} ${it.text}`.trim())).join("\n");
+      const fields = theme ? theme.fields(s.type) : [
+        "heading", ...(s.type === "stat" ? ["value"] : []), ...(s.items.length ? ["items"] : []),
+        ...(["title", "quote", "outro", "comparison"].includes(s.type) ? ["subheading"] : []),
+      ];
       li.innerHTML = `
         <div class="scene-head"><span><span class="badge"></span> scene ${i + 1}</span>
           <label style="flex:none">sec <input type="number" min="3.5" max="30" step="0.5" data-k="duration"></label></div>
-        <input type="text" data-k="heading" aria-label="On-screen text">
-        ${s.type === "stat" ? '<input type="text" data-k="value" aria-label="Number">' : ""}
-        ${s.items.length ? `<textarea rows="${s.items.length}" data-k="items" aria-label="Items, one per line"></textarea>` : ""}
-        ${["title", "quote", "outro", "comparison"].includes(s.type) ? '<input type="text" data-k="subheading" aria-label="Sub-text">' : ""}
+        ${fields.map((k) => (k === "items" || k === "text"
+          ? `<textarea rows="${k === "items" ? Math.max(2, s.items.length) : 2}" data-k="${k}"></textarea>`
+          : `<input type="text" data-k="${k}">`)).join("")}
         <textarea rows="2" data-k="narration" aria-label="Narration"></textarea>`;
       li.querySelector(".badge").textContent = s.type;
       li.querySelectorAll("[data-k]").forEach((el) => {
         const k = el.dataset.k;
-        el.value = k === "items" ? itemsText : s[k];
+        if (LABELS[k]) { el.setAttribute("aria-label", LABELS[k]); el.placeholder = LABELS[k]; }
+        el.value = k === "items" ? itemsText : (s[k] == null ? "" : s[k]);
         el.addEventListener("input", () => {
           if (k === "duration") s.duration = clamp(parseFloat(el.value) || 6, 3.5, 30);
           else if (k === "narration") {
@@ -813,7 +842,7 @@
           }
           else if (k === "items") {
             const lines = el.value.split("\n").map((l) => l.trim()).filter(Boolean);
-            s.items = lines.map((l) => {
+            s.items = plainItems ? lines : lines.map((l) => {
               const m = l.match(/^(\P{L}{1,4})\s+(.*)$/u);
               return m && !/^\d/.test(m[1]) ? { emoji: m[1], text: m[2] } : { emoji: "", text: l };
             });
@@ -822,7 +851,7 @@
           layout();
           setTime(Math.min(t, total));
         });
-        el.addEventListener("focus", () => { if (!playing) setTime(starts[i] + Math.min(s.duration - 0.6, 2.5)); });
+        el.addEventListener("focus", () => { if (!playing) setTime(starts[i] + Math.min(s.duration - 0.6, s.duration * 0.8)); });
       });
       ol.appendChild(li);
     });
@@ -916,7 +945,8 @@
     }).catch(() => { $("engine").textContent = "server offline"; });
     // Canvas text needs the web fonts loaded before the first frame.
     if (document.fonts) {
-      Promise.all(["800 40px Poppins", "600 40px Poppins", "400 40px Poppins", '800 40px "Noto Sans Devanagari"']
+      Promise.all(["800 40px Poppins", "600 40px Poppins", "400 40px Poppins", '800 40px "Noto Sans Devanagari"',
+        "400 40px Kalam", "700 40px Kalam"]
         .map((f) => document.fonts.load(f, "aअ"))).catch(() => {}).then(() => board && renderFrame(t));
     }
   }
