@@ -195,7 +195,7 @@
     $("vVideoBtn").disabled = true;
     const stop = progress(el, ["Turning the script into scenes…", "Designing animations…", "Timing the subtitles…"]);
     try {
-      const data = await backend.video({ script: $("vScript").value, seconds: Number($("vSeconds").value) });
+      const data = await backend.video({ script: $("vScript").value, seconds: Number($("vSeconds").value), style: $("vStyle").value });
       stop();
       window.explainer.load(data.storyboard, "hinglish");
       setStatus(el, `${data.storyboard.scenes.length} scenes ready. Press Play, then Render video to download.`);

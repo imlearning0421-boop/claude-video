@@ -192,7 +192,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = prep.make_script(topic, material["text"], req.get("seconds", 90), use_claude)
                 result["sources"] = material["sources"]
             elif path == "/api/video":
-                result = prep.make_video(str(req.get("script") or ""), req.get("seconds", 90), use_claude)
+                result = prep.make_video(str(req.get("script") or ""), req.get("seconds", 90), use_claude,
+                                         style=str(req.get("style") or "cartoon"))
             else:
                 topic = str(req.get("topic") or "")
                 material = self._material(req, topic, 60_000)

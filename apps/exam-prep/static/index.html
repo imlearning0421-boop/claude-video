@@ -53,6 +53,12 @@
             <option value="300">~5 min</option>
           </select>
         </label>
+        <label>Video style
+          <select id="vStyle">
+            <option value="cartoon" selected>Animated cartoon</option>
+            <option value="chalkboard">Chalkboard class</option>
+          </select>
+        </label>
       </div>
       <details class="doc-pick"><summary>Use material from… <span class="pick-count muted">all PDFs</span></summary><div class="doc-checks" data-for="video"></div></details>
       <button id="vScriptBtn" class="primary">✍️ Write Hinglish script</button>
@@ -151,6 +157,7 @@
   </main>
 
   <script src="/explainer/chalk.js"></script>
+  <script src="/explainer/cartoon.js"></script>
   <script src="/explainer/app.js"></script>
   <script src="prep.js"></script>
 </body>

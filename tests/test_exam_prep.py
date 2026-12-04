@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import threading
 import types
 import urllib.error
@@ -134,10 +135,45 @@ def test_normalize_chalk_repairs_scenes():
         prep.normalize_chalk({"scenes": []})
 
 
+def test_cartoon_icons_match_renderer():
+    js = (APP_DIR.parent / "explainer" / "static" / "cartoon.js").read_text(encoding="utf-8")
+    library = js[js.index("const ICONS = {"):js.index("const SYNONYMS")]
+    drawn = re.findall(r"^    (\w+): \(g", library, re.M)
+    assert set(drawn) == set(prep.CARTOON_ICONS)
+    assert all(name in prep.CARTOON_SYSTEM for name in prep.CARTOON_ICONS)
+
+
+def test_normalize_cartoon_repairs_scenes():
+    board = prep.normalize_cartoon({"title": "Repo", "scenes": [
+        {"type": "story", "heading": "Repo deal", "text": "rbi:RBI | bank:Bank",
+         "items": ["2 > 1 : bond : G-Secs", "1 > 2 : coins : Loan", "3 > 1 : cash : bad actor", "1 > 1 : x",
+                   "2 says : Funds chahiye", "1 up : Rate hiked"], "narration": "Dekho.", "duration": 4},
+        {"type": "story", "heading": "No cast", "text": "rbi:RBI", "items": ["1 > 2 : coins : Loan"]},
+        {"type": "chart", "heading": "No numbers", "items": ["Rates rose", "then fell"]},
+        {"type": "chart", "heading": "Repo", "value": "%", "items": ["2022: 6.25", "2023: 6.5"]},
+        {"type": "stat", "heading": "MPC", "value": "6", "text": "members", "items": ["Section 45ZB"]},
+        {"type": "stat", "heading": "No value", "text": "Six members decide."},
+        {"type": "points", "heading": "Empty"},
+    ]})
+    assert board["theme"] == "cartoon"
+    kinds = [s["type"] for s in board["scenes"]]
+    assert kinds == ["story", "points", "points", "chart", "stat", "points"]
+    story = board["scenes"][0]
+    assert story["items"] == ["2 > 1 : bond : G-Secs", "1 > 2 : coins : Loan", "2 says : Funds chahiye"]
+    assert story["duration"] >= 3 * 2.5 + 3          # time for every action to play
+    assert board["scenes"][1]["items"][0].startswith("idea | ")
+    assert board["scenes"][2]["items"][0] == "chart | Rates rose"
+    assert board["scenes"][4]["items"] == ["idea", "Section 45ZB"]
+    assert all(6 <= s["duration"] <= 30 for s in board["scenes"])
+
+
 def test_offline_chalk_uses_script_sections():
     text = prep.script_to_text(prep.offline_script("Standing Deposit Facility", "SDF absorbs liquidity. No collateral."))
     board = prep.offline_chalk(text)
     assert board["theme"] == "chalkboard"
+    cartoon = prep.offline_cartoon(text)
+    assert cartoon["theme"] == "cartoon" and cartoon["scenes"][0]["type"] == "title"
+    assert all("|" in i for s in cartoon["scenes"] if s["type"] == "points" for i in s["items"])
     assert board["scenes"][0]["type"] == "title" and board["scenes"][-1]["type"] == "recap"
 
 
@@ -228,7 +264,9 @@ def test_server_upload_script_video_flow(running_server):
     assert 2 in script["sources"][0]["pages"]
 
     video = _req(running_server + "/api/video", {"script": script["text"], "seconds": 60})
-    assert video["storyboard"]["theme"] == "chalkboard" and video["storyboard"]["scenes"]
+    assert video["storyboard"]["theme"] == "cartoon" and video["storyboard"]["scenes"]
+    chalk = _req(running_server + "/api/video", {"script": script["text"], "seconds": 60, "style": "chalkboard"})
+    assert chalk["storyboard"]["theme"] == "chalkboard"
 
     with pytest.raises(urllib.error.HTTPError) as err:
         _req(running_server + "/api/mcq", {"topic": "repo"})
@@ -250,12 +288,13 @@ def test_online_build_uses_python_prompts(tmp_path, monkeypatch):
     monkeypatch.setattr(build, "DIST", tmp_path / "dist")
     out = build.build()
     names = {p.name for p in out.iterdir()}
-    assert names == {"index.html", "prompts.js", "backend.js", "prep.js", "prep.css", "app.js", "style.css", "chalk.js"}
+    assert names == {"index.html", "prompts.js", "backend.js", "prep.js", "prep.css", "app.js", "style.css", "chalk.js", "cartoon.js"}
     prompts = (out / "prompts.js").read_text(encoding="utf-8")
     payload = json.loads(prompts.split("window.PREP_PROMPTS = ", 1)[1].rstrip().rstrip(";"))
     assert payload["MCQ_SYSTEM"] == prep.MCQ_SYSTEM
     assert payload["SCRIPT_SCHEMA"] == prep.SCRIPT_SCHEMA
     assert payload["CHALK_SCHEMA"] == prep.CHALK_SCHEMA
+    assert payload["CARTOON_SYSTEM"] == prep.CARTOON_SYSTEM
     assert "<" not in prompts.split("=", 1)[1]  # safe to inline
     html = (out / "index.html").read_text(encoding="utf-8")
     assert 'src="backend.js"' in html and "/explainer/" not in html and "voice-row" not in html
