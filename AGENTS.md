@@ -14,6 +14,7 @@ Agent Skills package that gives an agent a video input. Installable across Claud
 - `.agents/plugins/marketplace.json` — agents marketplace listing pointing at the repo-root plugin.
 - `CLAUDE.md` → `@AGENTS.md` — generic-agent entry point.
 - `apps/explainer/` — standalone "Explainer Studio" web app (topic / text / link → Claude storyboard → canvas motion-graphics video). Not part of the skill bundle; see its README.
+- `apps/exam-prep/` — "RBI Grade A Prep Studio" web app (PDF study-material library → Hinglish explainer script → video via the Explainer renderer, plus SBI PO Mains–level MCQ practice). Not part of the skill bundle; see its README.
 - `tests/` — pytest suite (ffmpeg-synthesized clips; no network).
 
 ## Orientation

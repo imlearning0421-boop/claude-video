@@ -781,7 +781,7 @@
 
   // Expose for automated checks.
   window.explainer = {
-    load(b) { board = b; layout(); $("empty").classList.add("hidden"); ["play", "seek", "record"].forEach((id) => ($(id).disabled = false)); renderEditor(); setTime(0); },
+    load(b, lang) { pause(); if (lang) language = lang; board = b; layout(); webmBlob = null; $("dlWebm").classList.add("hidden"); $("dlMp4").classList.add("hidden"); $("empty").classList.add("hidden"); ["play", "seek", "record"].forEach((id) => ($(id).disabled = false)); renderEditor(); setTime(0); },
     seek: setTime,
     get total() { return total; },
   };

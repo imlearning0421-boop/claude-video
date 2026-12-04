@@ -1,0 +1,4 @@
+# Claude writes the scripts, storyboards and MCQs.
+anthropic>=2.6.0
+# Reads text from uploaded PDFs (the `pdftotext` command from poppler also works).
+pypdf>=4.0

@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RBI Grade A Prep Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;800&family=Noto+Sans+Devanagari:wght@400;600;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/explainer/style.css">
+  <link rel="stylesheet" href="prep.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo">₹</span> RBI Grade A Prep Studio <span class="muted year">2026</span></div>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="library" aria-selected="true">📚 Study material</button>
+      <button role="tab" data-tab="video" aria-selected="false">🎬 Explainer video</button>
+      <button role="tab" data-tab="mcq" aria-selected="false">📝 MCQ practice</button>
+    </nav>
+    <div id="engine" class="engine">checking…</div>
+  </header>
+
+  <!-- ============================================================ LIBRARY -->
+  <main class="page" id="tab-library">
+    <section class="panel wide">
+      <h2>Upload your study material</h2>
+      <label id="drop" class="drop">
+        <input id="pdfInput" type="file" accept="application/pdf,.pdf" multiple hidden>
+        <span class="drop-icon">📄</span>
+        <strong>Drop PDFs here or click to choose</strong>
+        <span class="muted">Notes, RBI reports, Economic Survey chapters, Budget summaries, F&amp;M books…</span>
+      </label>
+      <div id="uploadStatus" class="status" role="status"></div>
+      <h2>Your library <span id="libCount" class="muted"></span></h2>
+      <ul id="docList" class="doc-list"></ul>
+      <p class="hint">Videos and MCQs use the passages from these PDFs that best match your topic. Tick documents in the other tabs to narrow it down; with none ticked, the whole library is searched.</p>
+    </section>
+  </main>
+
+  <!-- ============================================================ VIDEO -->
+  <main class="page layout hidden" id="tab-video">
+    <section class="panel input-panel">
+      <h2>1 · Topic</h2>
+      <input id="vTopic" type="text" placeholder="e.g. Liquidity Adjustment Facility, Basel III, Monetary Policy Transmission">
+      <div class="row">
+        <label>Length
+          <select id="vSeconds">
+            <option value="60">~1 min</option>
+            <option value="90" selected>~1.5 min</option>
+            <option value="120">~2 min</option>
+            <option value="180">~3 min</option>
+          </select>
+        </label>
+      </div>
+      <details class="doc-pick"><summary>Use material from… <span class="pick-count muted">all PDFs</span></summary><div class="doc-checks" data-for="video"></div></details>
+      <button id="vScriptBtn" class="primary">✍️ Write Hinglish script</button>
+      <div id="vScriptStatus" class="status" role="status"></div>
+
+      <div id="vScriptWrap" class="hidden">
+        <h2>2 · Script <span class="muted">(edit freely)</span></h2>
+        <textarea id="vScript" rows="16" spellcheck="false"></textarea>
+        <div id="vSources" class="hint"></div>
+        <div class="controls">
+          <button id="vVideoBtn" class="primary">🎬 Make video from script</button>
+          <button id="vCopy">Copy script</button>
+          <button id="vSave">⬇ .txt</button>
+        </div>
+      </div>
+
+      <!-- Explainer Studio renderer expects these; the prep page drives it through window.explainer -->
+      <div class="hidden">
+        <textarea id="input"></textarea><div id="inputKind"></div><button id="generate"></button>
+        <select id="language"><option value="hinglish" selected>Hinglish</option></select>
+        <select id="seconds"><option value="90" selected>90</option></select>
+      </div>
+      <div id="status" class="status" role="status"></div>
+
+      <div id="storyWrap" class="story hidden">
+        <h2>3 · Storyboard <span class="muted">(edit anything)</span></h2>
+        <div class="row"><label>Colour style <select id="palette"></select></label></div>
+        <ol id="scenes"></ol>
+      </div>
+    </section>
+
+    <section class="panel preview-panel">
+      <div class="stage">
+        <canvas id="canvas" width="1280" height="720"></canvas>
+        <div id="empty" class="empty">Write a script, then make the video</div>
+      </div>
+      <div class="controls">
+        <button id="play" disabled>▶ Play</button>
+        <input id="seek" type="range" min="0" max="1000" value="0" disabled>
+        <span id="time" class="time">0:00 / 0:00</span>
+      </div>
+      <div class="controls toggles">
+        <label><input type="checkbox" id="music" checked> Background music</label>
+        <label><input type="checkbox" id="voice" checked> Voice-over in preview</label>
+        <label><input type="checkbox" id="subs" checked> Subtitles</label>
+      </div>
+      <h2>Download</h2>
+      <div class="controls">
+        <button id="record" class="primary" disabled>⏺ Render video</button>
+        <a id="dlWebm" class="button hidden" download="explainer.webm">⬇ WebM</a>
+        <button id="dlMp4" class="hidden">⬇ MP4</button>
+      </div>
+      <p class="hint">Rendering plays the video once in real time, so keep this tab open and visible until it finishes. The download has the animation, Hinglish subtitles and music. The preview voice-over comes from your browser and isn't recorded.</p>
+    </section>
+  </main>
+
+  <!-- ============================================================ MCQ -->
+  <main class="page hidden" id="tab-mcq">
+    <section class="panel wide">
+      <h2>Practice MCQs · SBI PO Mains level</h2>
+      <div class="row wrap">
+        <label class="grow">Topic <span class="muted">(leave empty to cover your whole material)</span>
+          <input id="qTopic" type="text" placeholder="e.g. Open Market Operations, Herzberg's two-factor theory, Fiscal deficit">
+        </label>
+        <label>Questions
+          <select id="qCount"><option>5</option><option selected>10</option><option>15</option><option>20</option><option>25</option></select>
+        </label>
+        <label>Difficulty
+          <select id="qDifficulty">
+            <option value="mixed" selected>Mixed</option>
+            <option value="moderate">Moderate</option>
+            <option value="hard">Hard</option>
+          </select>
+        </label>
+        <label class="timer-label">Timer
+          <select id="qTimer"><option value="0">Off</option><option value="36" selected>36 s / question</option><option value="60">60 s / question</option></select>
+        </label>
+      </div>
+      <details class="doc-pick"><summary>Use material from… <span class="pick-count muted">all PDFs</span></summary><div class="doc-checks" data-for="mcq"></div></details>
+      <button id="qBtn" class="primary big">📝 Generate MCQs</button>
+      <div id="qStatus" class="status" role="status"></div>
+
+      <div id="quizBar" class="quiz-bar hidden">
+        <span id="qProgress"></span>
+        <span id="qClock" class="clock"></span>
+        <button id="qSubmit" class="primary">Submit test</button>
+      </div>
+      <ol id="quiz" class="quiz"></ol>
+      <div id="result" class="result hidden"></div>
+    </section>
+  </main>
+
+  <script src="/explainer/app.js"></script>
+  <script src="prep.js"></script>
+</body>
+</html>
