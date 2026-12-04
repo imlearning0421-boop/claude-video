@@ -173,6 +173,7 @@
       stop();
       window.explainer.load(data.storyboard, "hinglish");
       setStatus(el, `${data.storyboard.scenes.length} scenes ready. Press Play, then Render video to download.`);
+      if (window.explainer.ttsProvider) await window.explainer.addVoiceOver();  // sets its own status
       document.querySelector(".preview-panel").scrollIntoView({ behavior: "smooth", block: "nearest" });
     } catch (e) {
       stop();

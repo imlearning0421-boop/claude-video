@@ -11,6 +11,7 @@ Endpoints
     POST   /api/script   {"topic", "seconds", "docs"}             -> Hinglish script
     POST   /api/video    {"script", "seconds"}                     -> storyboard for the renderer
     POST   /api/mcq      {"topic", "count", "difficulty", "docs"}  -> MCQs
+    POST   /api/tts      {"text", "voice"} -> MP3 narration
     POST   /api/mp4      WebM body -> MP4 (needs ffmpeg)
 """
 from __future__ import annotations
@@ -34,6 +35,7 @@ sys.path.insert(0, str(HERE.parent / "explainer"))
 import library  # noqa: E402
 import prep  # noqa: E402
 import storyboard  # noqa: E402
+import tts  # noqa: E402
 
 def _load_explainer_server():
     import importlib.util
@@ -44,7 +46,8 @@ def _load_explainer_server():
     return module
 
 
-webm_to_mp4 = _load_explainer_server().webm_to_mp4
+_explainer = _load_explainer_server()
+webm_to_mp4, handle_tts = _explainer.webm_to_mp4, _explainer.handle_tts
 
 MAX_JSON_BYTES = 1_000_000
 MAX_VIDEO_BYTES = 500_000_000
@@ -117,6 +120,7 @@ class Handler(BaseHTTPRequestHandler):
                 "mp4": shutil.which("ffmpeg") is not None,
                 "model": prep.MODEL,
                 "pdf": pdf_reader_available(),
+                "tts": tts.status(),
             })
         elif path == "/api/library":
             self._json(200, {"documents": self.library.list()})
@@ -156,6 +160,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(422, {"error": str(exc)})
                 return
             self._json(200, {"document": doc})
+            return
+        if path == "/api/tts":
+            handle_tts(self)
             return
         if path == "/api/mp4":
             if not shutil.which("ffmpeg"):

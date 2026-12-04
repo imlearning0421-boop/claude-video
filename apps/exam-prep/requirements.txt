@@ -2,3 +2,5 @@
 anthropic>=2.6.0
 # Reads text from uploaded PDFs (the `pdftotext` command from poppler also works).
 pypdf>=4.0
+# Voice-over: either set ELEVENLABS_API_KEY (best Hinglish voices) or use free Edge voices:
+edge-tts>=7.0

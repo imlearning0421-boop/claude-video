@@ -165,3 +165,72 @@ def test_server_blocks_path_traversal(running_server):
     with pytest.raises(urllib.error.HTTPError) as err:
         urllib.request.urlopen(running_server + "/../server.py", timeout=10)
     assert err.value.code == 404
+
+
+# ----------------------------------------------------------------------------- voice-over
+
+import tts  # noqa: E402
+
+
+def test_tts_provider_selection(monkeypatch):
+    monkeypatch.delenv("EXPLAINER_TTS", raising=False)
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
+    assert tts.provider() == "elevenlabs"
+    monkeypatch.setenv("ELEVENLABS_VOICES", "abc123:Priya (Hindi)")
+    assert tts.voices()[0] == {"id": "abc123", "name": "Priya (Hindi)"}
+    monkeypatch.setenv("EXPLAINER_TTS", "off")
+    assert tts.provider() is None and tts.voices() == []
+    monkeypatch.setenv("EXPLAINER_TTS", "")
+    monkeypatch.delenv("ELEVENLABS_API_KEY")
+    monkeypatch.setattr(tts, "_edge_available", lambda: True)
+    assert tts.provider() == "edge" and tts.voices()[0]["id"].startswith("hi-IN")
+
+
+def test_tts_synthesize_caches_and_validates_voice(monkeypatch, tmp_path):
+    monkeypatch.setattr(tts, "CACHE_DIR", tmp_path)
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
+    monkeypatch.delenv("EXPLAINER_TTS", raising=False)
+    monkeypatch.delenv("ELEVENLABS_VOICES", raising=False)
+    calls = []
+    monkeypatch.setattr(tts, "_eleven", lambda text, voice: calls.append((text, voice)) or b"ID3audio")
+    assert tts.synthesize("  Namaste   doston ", "not-a-voice") == b"ID3audio"
+    assert tts.synthesize("Namaste doston", "not-a-voice") == b"ID3audio"
+    assert calls == [("Namaste doston", tts.ELEVEN_VOICES[0]["id"])]  # second call served from cache
+    with pytest.raises(tts.TTSError):
+        tts.synthesize("   ")
+    with pytest.raises(tts.TTSError):
+        tts.synthesize("x" * (tts.MAX_CHARS + 1))
+
+
+def test_tts_without_engine_is_a_clear_error(monkeypatch):
+    monkeypatch.setenv("EXPLAINER_TTS", "off")
+    with pytest.raises(tts.TTSError, match="No voice engine"):
+        tts.synthesize("hello")
+
+
+def test_server_tts_endpoint(running_server, monkeypatch):
+    monkeypatch.setattr(tts, "synthesize", lambda text, voice="": b"ID3" + text.encode())
+    req = urllib.request.Request(running_server + "/api/tts", data=json.dumps({"text": "hi"}).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=10) as res:
+        assert res.headers["Content-Type"] == "audio/mpeg" and res.read() == b"ID3hi"
+    with urllib.request.urlopen(running_server + "/api/status", timeout=10) as res:
+        assert "tts" in json.loads(res.read())
+
+
+def test_elevenlabs_rate_limit_is_retried(monkeypatch):
+    attempts = []
+
+    def once(text, voice):
+        attempts.append(1)
+        if len(attempts) < 3:
+            raise tts._RateLimited()
+        return b"ID3ok"
+
+    monkeypatch.setattr(tts, "_eleven_once", once)
+    monkeypatch.setattr(tts.time, "sleep", lambda s: None)
+    assert tts._eleven("hi", "v") == b"ID3ok" and len(attempts) == 3
+    attempts.clear()
+    monkeypatch.setattr(tts, "_eleven_once", lambda t, v: (_ for _ in ()).throw(tts._RateLimited()))
+    with pytest.raises(tts.TTSError, match="rate-limiting"):
+        tts._eleven("hi", "v")

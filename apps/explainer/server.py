@@ -7,6 +7,7 @@ Endpoints
     GET  /                  the app (static/)
     GET  /api/status        {"engine": "claude" | "offline", "mp4": bool}
     POST /api/storyboard    {"input", "language", "seconds"} -> storyboard JSON
+    POST /api/tts           {"text", "voice"} -> MP3 narration (ElevenLabs or edge-tts)
     POST /api/mp4           body: a WebM recording -> MP4 (needs ffmpeg)
 """
 from __future__ import annotations
@@ -26,6 +27,7 @@ STATIC = HERE / "static"
 sys.path.insert(0, str(HERE))
 
 import storyboard  # noqa: E402
+import tts  # noqa: E402
 
 MAX_JSON_BYTES = 1_000_000
 MAX_VIDEO_BYTES = 500_000_000
@@ -45,6 +47,23 @@ def webm_to_mp4(data: bytes) -> bytes:
         if result.returncode != 0 or not dst.exists():
             raise RuntimeError(result.stderr.strip() or "ffmpeg failed")
         return dst.read_bytes()
+
+
+def handle_tts(handler) -> None:
+    """POST {"text", "voice"} -> audio/mpeg. Shared with the exam-prep app."""
+    body = handler._body(20_000)
+    if body is None:
+        return
+    try:
+        req = json.loads(body.decode("utf-8"))
+        audio = tts.synthesize(str(req.get("text") or ""), str(req.get("voice") or ""))
+    except (ValueError, AttributeError):
+        handler._json(400, {"error": "Send JSON like {\"text\": \"Namaste\"}."})
+        return
+    except tts.TTSError as exc:
+        handler._json(422, {"error": str(exc)})
+        return
+    handler._send(200, audio, "audio/mpeg")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -80,6 +99,7 @@ class Handler(BaseHTTPRequestHandler):
                 "engine": "claude" if storyboard.has_claude_credentials() else "offline",
                 "mp4": shutil.which("ffmpeg") is not None,
                 "model": storyboard.MODEL,
+                "tts": tts.status(),
             })
             return
         rel = "index.html" if path in ("", "/") else path.lstrip("/")
@@ -111,6 +131,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(422, {"error": str(exc)})
                 return
             self._json(200, result)
+            return
+        if path == "/api/tts":
+            handle_tts(self)
             return
         if path == "/api/mp4":
             if not shutil.which("ffmpeg"):

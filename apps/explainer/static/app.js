@@ -34,6 +34,9 @@
   let recorder = null;
   let webmBlob = null;
   let language = "english";
+  let voiceClips = null;   // per-scene AudioBuffer (or null) once a real voice-over is added
+  const VOICE_LEAD = 0.35; // seconds into a scene before its narration starts
+  const VOICE_TAIL = 0.75; // breathing room after the narration, before the transition
 
   // ------------------------------------------------------------------ easing + helpers
   const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -403,7 +406,10 @@
     const box = subtitleLayout(s);
     if (!box) return;
     const words = s.narration.split(/\s+/);
-    const visible = Math.ceil(words.length * clamp(lt / Math.max(1, d - 0.8)));
+    const clip = voiceClips && voiceClips[board.scenes.indexOf(s)];
+    const visible = clip
+      ? Math.ceil(words.length * clamp((lt - VOICE_LEAD) / clip.duration))
+      : Math.ceil(words.length * clamp(lt / Math.max(1, d - 0.8)));
     const { lines, lh, bh, y } = box;
     ctx.font = font(600, box.size);
     ctx.fillStyle = "rgba(0,0,0,0.5)";
@@ -480,20 +486,46 @@
   const CHORDS = [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]]; // Am F C G
   const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
 
-  function startMusic(from, destination) {
+  const hasVoice = () => !!(voiceClips && $("voice").checked && voiceClips.some(Boolean));
+
+  /* Start everything audible from playhead `from`: generated music and the recorded
+     voice-over, mixed into one bus that plays out loud and (when recording) feeds the
+     MediaRecorder. Returns null when there is nothing to play. */
+  function startAudio(from, record) {
+    const music = $("music").checked, voice = hasVoice();
+    if (!music && !voice) return null;
     const ac = new (window.AudioContext || window.webkitAudioContext)();
+    const bus = ac.createGain();
+    bus.connect(ac.destination);
+    let streamDest = null;
+    if (record) { streamDest = ac.createMediaStreamDestination(); bus.connect(streamDest); }
+    const now = ac.currentTime + 0.05;
+    if (music) startMusic(ac, bus, from, now, voice ? 0.16 : 0.5);  // music sits under the voice
+    if (voice) {
+      board.scenes.forEach((s, i) => {
+        const clip = voiceClips[i];
+        if (!clip) return;
+        const at = starts[i] + VOICE_LEAD;
+        if (at + clip.duration <= from) return;
+        const src = ac.createBufferSource();
+        src.buffer = clip;
+        src.connect(bus);
+        src.start(now + Math.max(0, at - from), Math.max(0, from - at));
+      });
+    }
+    return { ac, stream: streamDest && streamDest.stream };
+  }
+
+  function startMusic(ac, out, from, now, level) {
     const master = ac.createGain();
     master.gain.value = 0.0001;
     const lp = ac.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 1800;
     master.connect(lp);
-    lp.connect(ac.destination);
-    let streamDest = null;
-    if (destination) { streamDest = ac.createMediaStreamDestination(); lp.connect(streamDest); }
-    const now = ac.currentTime + 0.05;
+    lp.connect(out);
     const remaining = total - from;
     master.gain.setValueAtTime(0.0001, now);
-    master.gain.exponentialRampToValueAtTime(0.5, now + 1.2);
-    master.gain.setValueAtTime(0.5, now + Math.max(1.3, remaining - 2));
+    master.gain.exponentialRampToValueAtTime(level, now + 1.2);
+    master.gain.setValueAtTime(level, now + Math.max(1.3, remaining - 2));
     master.gain.exponentialRampToValueAtTime(0.0001, now + remaining);
     const bar = 2.4, beat = bar / 4;
     const firstBar = Math.floor(from / bar);
@@ -525,7 +557,6 @@
         n.connect(ng); ng.connect(master); n.start(bt + beat / 2); n.stop(bt + beat / 2 + 0.32);
       }
     }
-    return { ac, stream: streamDest && streamDest.stream };
   }
 
   function stopMusic() {
@@ -534,7 +565,7 @@
 
   // ------------------------------------------------------------------ voice-over (preview only)
   function speak(text) {
-    if (!$("voice").checked || !("speechSynthesis" in window) || !text) return;
+    if (!$("voice").checked || hasVoice() || !("speechSynthesis" in window) || !text) return;
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = language === "english" ? "en-US" : "hi-IN";
@@ -565,7 +596,7 @@
     playStart = performance.now() - t * 1000;
     lastScene = -1;
     $("play").textContent = "⏸ Pause";
-    if ($("music").checked && !recorder) audio = startMusic(t, false);
+    if (!recorder) audio = startAudio(t, false);
     requestAnimationFrame(tick);
   }
 
@@ -604,10 +635,8 @@
     pause();
     setTime(0);
     const stream = canvas.captureStream(30);
-    if ($("music").checked) {
-      audio = startMusic(0, true);
-      audio.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr));
-    }
+    audio = startAudio(0, true);
+    if (audio) audio.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr));
     const chunks = [];
     recorder = new MediaRecorder(stream, { mimeType: pickMime(), videoBitsPerSecond: 8_000_000 });
     recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
@@ -654,6 +683,92 @@
 
   const slug = (s) => (String(s).toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, "-").replace(/^-|-$/g, "") || "explainer").slice(0, 60);
 
+  // ------------------------------------------------------------------ real voice-over (recorded into the video)
+  let ttsInfo = { provider: null, voices: [] };
+  let voicing = false;
+
+  function setupVoicePicker(info) {
+    ttsInfo = info || ttsInfo;
+    const sel = $("voiceName"), btn = $("addVoice");
+    if (!sel || !btn) return;
+    sel.innerHTML = "";
+    ttsInfo.voices.forEach((v) => { const o = document.createElement("option"); o.value = v.id; o.textContent = v.name; sel.appendChild(o); });
+    const saved = localStorage.getItem("explainer.voice");
+    if (saved && ttsInfo.voices.some((v) => v.id === saved)) sel.value = saved;
+    sel.addEventListener("change", () => localStorage.setItem("explainer.voice", sel.value));
+    const off = !ttsInfo.provider;
+    sel.disabled = off;
+    btn.disabled = off || !board;
+    btn.title = off ? "Set ELEVENLABS_API_KEY or run `pip install edge-tts`, then restart the server." : "";
+    const hint = $("voiceHint");
+    if (hint) hint.textContent = off
+      ? "No voice engine on the server: set ELEVENLABS_API_KEY, or run `pip install edge-tts`, and restart. Until then the preview uses your browser's voice (not recorded)."
+      : `Voice by ${ttsInfo.provider === "elevenlabs" ? "ElevenLabs" : "Microsoft Edge (free)"}: it is mixed into the downloaded video.`;
+  }
+
+  async function fetchClip(text, voice, decoder, retries = 2) {
+    try {
+      return await fetchClipOnce(text, voice, decoder);
+    } catch (e) {
+      if (retries <= 0) throw e;  // voice services rate-limit bursts: wait and try again
+      await new Promise((r) => setTimeout(r, 1500 * (3 - retries)));
+      return fetchClip(text, voice, decoder, retries - 1);
+    }
+  }
+
+  async function fetchClipOnce(text, voice, decoder) {
+    const res = await fetch("/api/tts", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, voice }),
+    });
+    if (!res.ok) {
+      let msg = res.statusText;
+      try { msg = (await res.json()).error || msg; } catch (e) { /* not JSON */ }
+      throw new Error(msg);
+    }
+    return decoder.decodeAudioData(await res.arrayBuffer());
+  }
+
+  /* Record narration for every scene and stretch each scene to fit its clip. */
+  async function addVoiceOver() {
+    if (!board || voicing) return false;
+    if (!ttsInfo.provider) { status("No voice engine on the server (see the note under the voice picker).", true); return false; }
+    voicing = true;
+    pause();
+    const btn = $("addVoice");
+    if (btn) btn.disabled = true;
+    const voice = $("voiceName") ? $("voiceName").value : "";
+    const decoder = new OfflineAudioContext(1, 1, 44100);
+    const clips = board.scenes.map((s, i) => (voiceClips && voiceClips[i]) || null);
+    const todo = board.scenes.map((s, i) => i).filter((i) => !clips[i] && board.scenes[i].narration.trim());
+    let done = 0, failed = null;
+    status(`Recording voice-over… 0/${todo.length} scenes`);
+    const worker = async () => {
+      while (todo.length && !failed) {
+        const i = todo.shift();
+        try {
+          clips[i] = await fetchClip(board.scenes[i].narration, voice, decoder);
+        } catch (e) {
+          failed = failed || e;
+        }
+        status(`Recording voice-over… ${++done}/${done + todo.length} scenes`);
+      }
+    };
+    await Promise.all([worker(), worker()]);
+    voicing = false;
+    if (btn) btn.disabled = false;
+    if (failed) { status("Voice-over failed: " + failed.message, true); return false; }
+    voiceClips = clips;
+    board.scenes.forEach((s, i) => {
+      if (clips[i]) s.duration = Math.round(Math.max(s.duration, VOICE_LEAD + clips[i].duration + VOICE_TAIL) * 10) / 10;
+    });
+    layout();
+    renderEditor();
+    $("voice").checked = true;
+    setTime(0);
+    status(`Voice-over added · ${fmt(total)}. Press Play to listen, then Render video to download it with the voice.`);
+    return true;
+  }
+
   // ------------------------------------------------------------------ storyboard editor
   function renderEditor() {
     $("storyWrap").classList.remove("hidden");
@@ -666,7 +781,7 @@
       const itemsText = s.items.map((it) => `${it.emoji} ${it.text}`.trim()).join("\n");
       li.innerHTML = `
         <div class="scene-head"><span><span class="badge"></span> scene ${i + 1}</span>
-          <label style="flex:none">sec <input type="number" min="3.5" max="10" step="0.5" data-k="duration"></label></div>
+          <label style="flex:none">sec <input type="number" min="3.5" max="30" step="0.5" data-k="duration"></label></div>
         <input type="text" data-k="heading" aria-label="On-screen text">
         ${s.type === "stat" ? '<input type="text" data-k="value" aria-label="Number">' : ""}
         ${s.items.length ? `<textarea rows="${s.items.length}" data-k="items" aria-label="Items, one per line"></textarea>` : ""}
@@ -677,7 +792,14 @@
         const k = el.dataset.k;
         el.value = k === "items" ? itemsText : s[k];
         el.addEventListener("input", () => {
-          if (k === "duration") s.duration = clamp(parseFloat(el.value) || 6, 3.5, 10);
+          if (k === "duration") s.duration = clamp(parseFloat(el.value) || 6, 3.5, 30);
+          else if (k === "narration") {
+            s.narration = el.value;
+            if (voiceClips && voiceClips[i]) {
+              voiceClips[i] = null;
+              status(`Scene ${i + 1} narration changed: click “Add voice-over” again to re-record it.`);
+            }
+          }
           else if (k === "items") {
             const lines = el.value.split("\n").map((l) => l.trim()).filter(Boolean);
             s.items = lines.map((l) => {
@@ -730,9 +852,11 @@
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || res.statusText);
       board = data.storyboard;
+      voiceClips = null;
       layout();
       $("empty").classList.add("hidden");
       ["play", "seek", "record"].forEach((id) => ($(id).disabled = false));
+      if ($("addVoice")) $("addVoice").disabled = !ttsInfo.provider;
       $("dlWebm").classList.add("hidden");
       $("dlMp4").classList.add("hidden");
       webmBlob = null;
@@ -766,8 +890,10 @@
     $("subs").addEventListener("change", () => renderFrame(t));
     $("record").addEventListener("click", record);
     $("dlMp4").addEventListener("click", downloadMp4);
+    if ($("addVoice")) $("addVoice").addEventListener("click", addVoiceOver);
     fetch("/api/status").then((r) => r.json()).then((s) => {
       mp4Available = !!s.mp4;
+      setupVoicePicker(s.tts);
       const el = $("engine");
       el.textContent = s.engine === "claude" ? `Claude · ${s.model}` : "Offline demo mode";
       el.classList.toggle("claude", s.engine === "claude");
@@ -781,7 +907,10 @@
 
   // Expose for automated checks.
   window.explainer = {
-    load(b, lang) { pause(); if (lang) language = lang; board = b; layout(); webmBlob = null; $("dlWebm").classList.add("hidden"); $("dlMp4").classList.add("hidden"); $("empty").classList.add("hidden"); ["play", "seek", "record"].forEach((id) => ($(id).disabled = false)); renderEditor(); setTime(0); },
+    load(b, lang) { pause(); if (lang) language = lang; board = b; voiceClips = null; layout(); webmBlob = null; $("dlWebm").classList.add("hidden"); $("dlMp4").classList.add("hidden"); $("empty").classList.add("hidden"); ["play", "seek", "record"].forEach((id) => ($(id).disabled = false)); if ($("addVoice")) $("addVoice").disabled = !ttsInfo.provider; renderEditor(); setTime(0); },
+    addVoiceOver,
+    get voiceReady() { return !!(voiceClips && voiceClips.some(Boolean)); },
+    get ttsProvider() { return ttsInfo.provider; },
     seek: setTime,
     get total() { return total; },
   };

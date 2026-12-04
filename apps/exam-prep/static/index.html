@@ -95,16 +95,21 @@
       </div>
       <div class="controls toggles">
         <label><input type="checkbox" id="music" checked> Background music</label>
-        <label><input type="checkbox" id="voice" checked> Voice-over in preview</label>
+        <label><input type="checkbox" id="voice" checked> Voice-over</label>
         <label><input type="checkbox" id="subs" checked> Subtitles</label>
       </div>
+      <div class="controls voice-row">
+        <label class="voice-pick">🎙 Voice <select id="voiceName"></select></label>
+        <button id="addVoice" disabled>🎙 Add voice-over</button>
+      </div>
+      <p id="voiceHint" class="hint"></p>
       <h2>Download</h2>
       <div class="controls">
         <button id="record" class="primary" disabled>⏺ Render video</button>
         <a id="dlWebm" class="button hidden" download="explainer.webm">⬇ WebM</a>
         <button id="dlMp4" class="hidden">⬇ MP4</button>
       </div>
-      <p class="hint">Rendering plays the video once in real time, so keep this tab open and visible until it finishes. The download has the animation, Hinglish subtitles and music. The preview voice-over comes from your browser and isn't recorded.</p>
+      <p class="hint">Rendering plays the video once in real time, so keep this tab open and visible until it finishes. The download has the animation, Hinglish subtitles, music and the recorded voice-over.</p>
     </section>
   </main>
 
