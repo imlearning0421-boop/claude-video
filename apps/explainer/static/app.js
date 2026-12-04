@@ -7,6 +7,9 @@
   "use strict";
 
   const W = 1280, H = 720;
+  /* Optional host hooks, set before this script loads (the online artifact uses them):
+     status() -> Promise<{engine, model, mp4, tts}>, speak(text), stopSpeaking(), save(filename, blob). */
+  const host = window.explainerHost || {};
   const FONT = 'Poppins, "Noto Sans Devanagari", system-ui, sans-serif';
   const PALETTES = {
     sunset: { bg: ["#2b1055", "#7597de"], a: ["#ff6b6b", "#feca57", "#ff9ff3", "#48dbfb"], text: "#ffffff", ink: "#1b1033" },
@@ -33,6 +36,7 @@
   let audio = null;        // {ctx, master}
   let recorder = null;
   let webmBlob = null;
+  let videoExt = "webm";
   let language = "english";
   let voiceClips = null;   // per-scene AudioBuffer (or null) once a real voice-over is added
   const VOICE_LEAD = 0.35; // seconds into a scene before its narration starts
@@ -565,7 +569,9 @@
 
   // ------------------------------------------------------------------ voice-over (preview only)
   function speak(text) {
-    if (!$("voice").checked || hasVoice() || !("speechSynthesis" in window) || !text) return;
+    if (!$("voice").checked || hasVoice() || !text) return;
+    if (host.speak) { host.speak(text); return; }
+    if (!("speechSynthesis" in window)) return;
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = language === "english" ? "en-US" : "hi-IN";
@@ -604,7 +610,8 @@
     playing = false;
     $("play").textContent = "▶ Play";
     stopMusic();
-    if ("speechSynthesis" in window) speechSynthesis.cancel();
+    if (host.stopSpeaking) host.stopSpeaking();
+    else if ("speechSynthesis" in window) speechSynthesis.cancel();
   }
 
   function tick() {
@@ -622,7 +629,8 @@
 
   // ------------------------------------------------------------------ recording
   function pickMime() {
-    const options = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
+    // Safari (iPhone/iPad) records only MP4.
+    const options = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"];
     return options.find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || "";
   }
 
@@ -641,13 +649,16 @@
     recorder = new MediaRecorder(stream, { mimeType: pickMime(), videoBitsPerSecond: 8_000_000 });
     recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
     recorder.onstop = () => {
-      webmBlob = new Blob(chunks, { type: "video/webm" });
+      const type = (recorder.mimeType || "video/webm").split(";")[0];
+      videoExt = type === "video/mp4" ? "mp4" : "webm";
+      webmBlob = new Blob(chunks, { type });
       const a = $("dlWebm");
       if (a.href) URL.revokeObjectURL(a.href);
       a.href = URL.createObjectURL(webmBlob);
-      a.download = slug(board.title) + ".webm";
+      a.download = slug(board.title) + "." + videoExt;
+      a.textContent = "⬇ " + videoExt.toUpperCase();
       a.classList.remove("hidden");
-      if (mp4Available) $("dlMp4").classList.remove("hidden");
+      if (mp4Available && videoExt === "webm") $("dlMp4").classList.remove("hidden");
       recorder = null;
       stopMusic();
       $("record").disabled = false;
@@ -891,7 +902,12 @@
     $("record").addEventListener("click", record);
     $("dlMp4").addEventListener("click", downloadMp4);
     if ($("addVoice")) $("addVoice").addEventListener("click", addVoiceOver);
-    fetch("/api/status").then((r) => r.json()).then((s) => {
+    $("dlWebm").addEventListener("click", (e) => {
+      if (!host.save || !webmBlob) return;
+      e.preventDefault();  // sandboxed hosts refuse <a download>; hand the file over instead
+      host.save(slug(board.title) + "." + videoExt, webmBlob);
+    });
+    (host.status ? host.status() : fetch("/api/status").then((r) => r.json())).then((s) => {
       mp4Available = !!s.mp4;
       setupVoicePicker(s.tts);
       const el = $("engine");

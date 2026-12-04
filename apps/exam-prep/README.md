@@ -14,7 +14,24 @@ A local study app for **RBI Grade A 2026** preparation. It has three sections:
    optional timer, and scoring uses SBI PO negative marking (+1 / −0.25). After you submit,
    you see an explanation in Hinglish for each question and the concepts to revise.
 
-## Run it
+## Online version (open from anywhere)
+
+The same app is published as a private Claude artifact, which opens in a browser or in the
+Claude app on any device. It runs entirely in the page:
+
+- PDFs are read in your browser (pdf.js) and saved to the artifact's storage, in your own
+  private space, so your library is there on every device.
+- Scripts, videos and MCQs are written by Claude on **your claude.ai account**, so you don't
+  need an API key. The first time, Claude asks you to allow the page.
+- The voice-over is Claude's voice and plays live while you watch. It can't be recorded into
+  the downloaded video; for that, use the local version below.
+
+To update it after changing the code, run `python3 apps/exam-prep/online/build.py` and publish
+`apps/exam-prep/online/dist/` again. The build generates `prompts.js` from `prep.py` and
+`storyboard.py`, so both versions use the same prompts. `online/backend.js` does in the browser
+what `server.py` does locally.
+
+## Run it locally
 
 ```bash
 pip install -r apps/exam-prep/requirements.txt

@@ -25,6 +25,36 @@
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
 
+  /* Where the work happens. The local app talks to server.py; the online artifact sets
+     window.prepBackend (online/backend.js) to do the same in the browser with Claude. */
+  const backend = window.prepBackend || {
+    status: () => api("/api/status"),
+    list: async () => (await api("/api/library")).documents,
+    add: async (file) => (await api("/api/library", {
+      method: "POST", body: file, headers: { "Content-Type": "application/pdf", "X-Filename": encodeURIComponent(file.name) },
+    })).document,
+    remove: (id) => api("/api/library/" + id, { method: "DELETE" }),
+    script: (req) => postJSON("/api/script", req),
+    video: (req) => postJSON("/api/video", req),
+    mcq: (req) => postJSON("/api/mcq", req),
+    save: async (name, text) => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    },
+  };
+
+  /* Two-step button instead of confirm(), which sandboxed pages can't show. */
+  function confirmClick(btn, label, action) {
+    if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = btn.dataset.label; action(); return; }
+    btn.dataset.label = btn.dataset.label || btn.textContent;
+    btn.dataset.armed = "1";
+    btn.textContent = label;
+    setTimeout(() => { if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = btn.dataset.label; } }, 4000);
+  }
+
   /* Cycle a status line through steps while a slow request runs. */
   function progress(el, steps) {
     let n = 0;
@@ -33,12 +63,8 @@
     return () => clearInterval(timer);
   }
 
-  function download(name, text) {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  function download(name, text, statusEl) {
+    Promise.resolve(backend.save(name, text)).catch((e) => setStatus(statusEl, e.message || "Could not save the file.", true));
   }
 
   const slug = (s) => (String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "notes").slice(0, 60);
@@ -68,7 +94,7 @@
   // ------------------------------------------------------------------ library
   async function refreshLibrary() {
     try {
-      docs = (await api("/api/library")).documents;
+      docs = await backend.list();
     } catch (e) {
       setStatus($("uploadStatus"), "Could not load the library: " + e.message, true);
       return;
@@ -84,11 +110,11 @@
       li.innerHTML = '<span class="doc-name"></span><span class="muted doc-meta"></span><button class="del" title="Remove">✕</button>';
       li.querySelector(".doc-name").textContent = "📄 " + d.name;
       li.querySelector(".doc-meta").textContent = `${d.pages} pages · ${Math.round(d.chars / 1000)}k chars`;
-      li.querySelector(".del").addEventListener("click", async () => {
-        if (!confirm(`Remove “${d.name}” from the library?`)) return;
-        await api("/api/library/" + d.id, { method: "DELETE" }).catch((e) => alert(e.message));
+      const del = li.querySelector(".del");
+      del.addEventListener("click", () => confirmClick(del, "Remove?", async () => {
+        try { await backend.remove(d.id); } catch (e) { setStatus($("uploadStatus"), e.message, true); }
         refreshLibrary();
-      });
+      }));
       ul.appendChild(li);
     }
     document.querySelectorAll(".doc-checks").forEach((box) => {
@@ -121,7 +147,7 @@
     for (const [i, f] of pdfs.entries()) {
       setStatus(el, `Reading ${f.name} (${i + 1}/${pdfs.length})…`);
       try {
-        await api("/api/library", { method: "POST", body: f, headers: { "Content-Type": "application/pdf", "X-Filename": encodeURIComponent(f.name) } });
+        await backend.add(f, (msg) => setStatus(el, `${f.name}: ${msg}`));
         ok++;
       } catch (e) {
         setStatus(el, `${f.name}: ${e.message}`, true);
@@ -149,7 +175,7 @@
     $("vScriptBtn").disabled = true;
     const stop = progress(el, ["Searching your PDFs…", "Writing the Hinglish script…", "Adding key facts and exam tips…", "Almost done…"]);
     try {
-      const data = await postJSON("/api/script", { topic, seconds: Number($("vSeconds").value), docs: pickedDocs("video") });
+      const data = await backend.script({ topic, seconds: Number($("vSeconds").value), docs: pickedDocs("video") });
       lastTitle = data.script.title;
       $("vScript").value = data.text;
       $("vSources").textContent = sourcesLine(data.sources);
@@ -169,7 +195,7 @@
     $("vVideoBtn").disabled = true;
     const stop = progress(el, ["Turning the script into scenes…", "Designing animations…", "Timing the subtitles…"]);
     try {
-      const data = await postJSON("/api/video", { script: $("vScript").value, seconds: Number($("vSeconds").value) });
+      const data = await backend.video({ script: $("vScript").value, seconds: Number($("vSeconds").value) });
       stop();
       window.explainer.load(data.storyboard, "hinglish");
       setStatus(el, `${data.storyboard.scenes.length} scenes ready. Press Play, then Render video to download.`);
@@ -187,7 +213,7 @@
   $("vTopic").addEventListener("keydown", (e) => { if (e.key === "Enter") writeScript(); });
   $("vVideoBtn").addEventListener("click", makeVideo);
   $("vCopy").addEventListener("click", () => navigator.clipboard.writeText($("vScript").value).then(() => setStatus($("vScriptStatus"), "Script copied.")));
-  $("vSave").addEventListener("click", () => download(slug(lastTitle) + "-script.txt", $("vScript").value));
+  $("vSave").addEventListener("click", () => download(slug(lastTitle) + "-script.txt", $("vScript").value, $("vScriptStatus")));
 
   // ------------------------------------------------------------------ MCQs
   let quiz = null;  // {questions, answers: [], submitted, topic}
@@ -199,7 +225,7 @@
     const stop = progress(el, ["Searching your PDFs…", "Framing questions…", "Building tricky options…", "Writing explanations…", "Checking answers…"]);
     try {
       const topic = $("qTopic").value.trim();
-      const data = await postJSON("/api/mcq", {
+      const data = await backend.mcq({
         topic, count: Number($("qCount").value), difficulty: $("qDifficulty").value, docs: pickedDocs("mcq"),
       });
       stop();
@@ -307,7 +333,7 @@
       startClock();
       window.scrollTo({ top: 0, behavior: "smooth" });
     });
-    $("qSaveTxt").addEventListener("click", () => download(slug(quiz.topic) + "-mcqs.txt", quizText()));
+    $("qSaveTxt").addEventListener("click", () => download(slug(quiz.topic) + "-mcqs.txt", quizText(), $("qStatus")));
     r.scrollIntoView({ behavior: "smooth" });
   }
 
@@ -325,13 +351,15 @@
   $("qTopic").addEventListener("keydown", (e) => { if (e.key === "Enter") generateMcqs(); });
   $("qSubmit").addEventListener("click", () => {
     const left = quiz.answers.filter((a) => a === null).length;
-    if (left && !confirm(`${left} question(s) not attempted. Submit anyway?`)) return;
-    submit();
+    if (!left) { submit(); return; }
+    confirmClick($("qSubmit"), `${left} unattempted: submit anyway?`, () => submit());
   });
 
   // ------------------------------------------------------------------ init
-  fetch("/api/status").then((r) => r.json()).then((s) => {
-    if (!s.pdf) setStatus($("uploadStatus"), "The server has no PDF reader. Run: pip install pypdf, then restart.", true);
+  Promise.resolve(backend.status()).then((s) => {
+    if (!s.pdf) setStatus($("uploadStatus"), s.online ? "The PDF reader didn't load. Check your connection and reload."
+      : "The server has no PDF reader. Run: pip install pypdf, then restart.", true);
+    else if (s.online && !s.signedIn) setStatus($("uploadStatus"), "Open this page signed in to Claude to keep your PDFs; for now they last until you close it.");
   }).catch(() => {});
   refreshLibrary();
   const start = location.hash.slice(1);

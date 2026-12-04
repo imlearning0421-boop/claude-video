@@ -215,3 +215,18 @@ def test_server_rejects_non_pdf(running_server):
         _req(running_server + "/api/library", raw=b"not a pdf", method="POST",
              headers={"Content-Type": "application/pdf", "X-Filename": "x.pdf"})
     assert err.value.code == 422
+
+
+def test_online_build_uses_python_prompts(tmp_path, monkeypatch):
+    build = _load("online_build", "online/build.py")
+    monkeypatch.setattr(build, "DIST", tmp_path / "dist")
+    out = build.build()
+    names = {p.name for p in out.iterdir()}
+    assert names == {"index.html", "prompts.js", "backend.js", "prep.js", "prep.css", "app.js", "style.css"}
+    prompts = (out / "prompts.js").read_text(encoding="utf-8")
+    payload = json.loads(prompts.split("window.PREP_PROMPTS = ", 1)[1].rstrip().rstrip(";"))
+    assert payload["MCQ_SYSTEM"] == prep.MCQ_SYSTEM
+    assert payload["SCRIPT_SCHEMA"] == prep.SCRIPT_SCHEMA
+    assert "<" not in prompts.split("=", 1)[1]  # safe to inline
+    html = (out / "index.html").read_text(encoding="utf-8")
+    assert 'src="backend.js"' in html and "/explainer/" not in html and "voice-row" not in html
